@@ -1,0 +1,996 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>신비한 유리구슬 운세 측정기 — Web Serial Monitor</title>
+  <style>
+    :root {
+      --bg: #0b0d17;
+      --panel: rgba(20, 24, 42, 0.85);
+      --border: rgba(255, 255, 255, 0.1);
+      --text: #eef1ff;
+      --muted: #98a2c7;
+      --accent: #a855f7;
+      --bad: #ef4444;
+      --good: #10b981;
+      --great: #f59e0b;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Pretendard", "Malgun Gothic", sans-serif;
+      background: radial-gradient(circle at 20% 15%, #1e1b4b 0%, #0b0d17 55%, #07080f 100%);
+      color: var(--text);
+      min-height: 100vh;
+      overflow-x: hidden;
+      transition: background 0.6s ease;
+    }
+
+    body.grade-bad {
+      background: radial-gradient(circle at 50% 20%, #450a0a 0%, #14080d 55%, #070508 100%);
+    }
+
+    body.grade-good {
+      background: radial-gradient(circle at 50% 20%, #064e3b 0%, #081c18 55%, #050c0a 100%);
+    }
+
+    body.grade-great {
+      background: radial-gradient(circle at 50% 20%, #78350f 0%, #1f1207 55%, #0b0805 100%);
+    }
+
+    #fxCanvas {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      z-index: 50;
+    }
+
+    .container {
+      position: relative;
+      z-index: 10;
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 20px;
+      display: grid;
+      gap: 16px;
+    }
+
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 16px 20px;
+      backdrop-filter: blur(12px);
+    }
+
+    .title-wrap h1 {
+      font-size: 1.35rem;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+    }
+
+    .title-wrap p {
+      font-size: 0.85rem;
+      color: var(--muted);
+      margin-top: 4px;
+    }
+
+    .conn-controls {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 12px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.06);
+      font-size: 0.82rem;
+      color: var(--muted);
+    }
+
+    .dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: #64748b;
+    }
+
+    .dot.connected {
+      background: #22c55e;
+      box-shadow: 0 0 10px #22c55e;
+    }
+
+    button {
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.08);
+      color: var(--text);
+      padding: 9px 14px;
+      border-radius: 10px;
+      font-size: 0.86rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: transform 0.12s ease, background 0.2s ease, border-color 0.2s ease;
+    }
+
+    button:hover:not(:disabled) {
+      background: rgba(255, 255, 255, 0.15);
+      transform: translateY(-1px);
+    }
+
+    button:active:not(:disabled) {
+      transform: translateY(0);
+    }
+
+    button:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    .btn-primary {
+      background: linear-gradient(135deg, #8b5cf6, #6366f1);
+      border-color: transparent;
+    }
+
+    .btn-primary:hover:not(:disabled) {
+      background: linear-gradient(135deg, #9f75ff, #7779ff);
+    }
+
+    .btn-danger {
+      background: rgba(239, 68, 68, 0.18);
+      border-color: rgba(239, 68, 68, 0.4);
+      color: #fecaca;
+    }
+
+    .btn-good {
+      background: rgba(16, 185, 129, 0.18);
+      border-color: rgba(16, 185, 129, 0.4);
+      color: #a7f3d0;
+    }
+
+    .btn-great {
+      background: rgba(245, 158, 11, 0.18);
+      border-color: rgba(245, 158, 11, 0.4);
+      color: #fde68a;
+    }
+
+    .main-grid {
+      display: grid;
+      grid-template-columns: 1.15fr 0.85fr;
+      gap: 16px;
+    }
+
+    @media (max-width: 880px) {
+      .main-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 20px;
+      backdrop-filter: blur(12px);
+    }
+
+    .card-title {
+      font-size: 0.9rem;
+      font-weight: 700;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      margin-bottom: 14px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    /* Stage / Orb */
+    .stage {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      gap: 16px;
+      min-height: 410px;
+      justify-content: center;
+      position: relative;
+    }
+
+    .stage.shake {
+      animation: shake 0.45s ease-in-out 2;
+    }
+
+    @keyframes shake {
+      0%, 100% { transform: translateX(0); }
+      20% { transform: translateX(-8px) rotate(-1deg); }
+      40% { transform: translateX(8px) rotate(1deg); }
+      60% { transform: translateX(-6px); }
+      80% { transform: translateX(6px); }
+    }
+
+    .orb-wrap {
+      position: relative;
+      width: 190px;
+      height: 190px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .orb {
+      width: 164px;
+      height: 164px;
+      border-radius: 50%;
+      background: radial-gradient(circle at 35% 30%, rgba(255,255,255,0.45), rgba(168,85,247,0.45) 45%, rgba(49,16,94,0.9) 85%);
+      box-shadow: 0 0 38px rgba(168, 85, 247, 0.45), inset 0 0 24px rgba(255, 255, 255, 0.25);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 3.4rem;
+      position: relative;
+      transition: all 0.5s ease;
+    }
+
+    .orb-ring {
+      position: absolute;
+      inset: 0;
+      border-radius: 50%;
+      border: 3px dashed rgba(168, 85, 247, 0.45);
+      animation: spin 10s linear infinite;
+    }
+
+    .state-measure .orb {
+      background: radial-gradient(circle at 35% 30%, rgba(255,255,255,0.45), rgba(239,68,68,0.55) 45%, rgba(90,10,20,0.92) 85%);
+      box-shadow: 0 0 46px rgba(239, 68, 68, 0.65), inset 0 0 24px rgba(255, 255, 255, 0.25);
+    }
+
+    .state-measure .orb-ring {
+      border-color: rgba(248, 113, 113, 0.75);
+      animation-duration: 2.2s;
+    }
+
+    .state-countdown .orb {
+      background: radial-gradient(circle at 35% 30%, rgba(255,255,255,0.5), rgba(16,185,129,0.65) 45%, rgba(6,78,59,0.95) 85%);
+      box-shadow: 0 0 50px rgba(16, 185, 129, 0.8);
+      animation: pulse 0.5s ease-in-out infinite alternate;
+    }
+
+    .grade-bad .orb {
+      background: radial-gradient(circle at 35% 30%, rgba(255,220,220,0.3), rgba(220,38,38,0.65) 45%, rgba(45,8,12,0.96) 85%);
+      box-shadow: 0 0 50px rgba(239, 68, 68, 0.65);
+    }
+
+    .grade-good .orb {
+      background: radial-gradient(circle at 35% 30%, rgba(255,255,255,0.5), rgba(16,185,129,0.7) 45%, rgba(6,78,59,0.95) 85%);
+      box-shadow: 0 0 55px rgba(16, 185, 129, 0.75);
+    }
+
+    .grade-great .orb {
+      background: radial-gradient(circle at 35% 30%, rgba(255,255,240,0.75), rgba(245,158,11,0.8) 48%, rgba(120,53,15,0.95) 88%);
+      box-shadow: 0 0 70px rgba(251, 191, 36, 0.9);
+      animation: float 2.4s ease-in-out infinite;
+    }
+
+    @keyframes spin {
+      from { transform: rotate(0deg); }
+      to { transform: rotate(360deg); }
+    }
+
+    @keyframes pulse {
+      from { transform: scale(0.95); }
+      to { transform: scale(1.06); }
+    }
+
+    @keyframes float {
+      0%, 100% { transform: translateY(0); }
+      50% { transform: translateY(-8px); }
+    }
+
+    .result-banner {
+      font-size: 2.3rem;
+      font-weight: 900;
+      letter-spacing: 0.04em;
+      line-height: 1.15;
+    }
+
+    .grade-bad .result-banner { color: #f87171; text-shadow: 0 0 24px rgba(239, 68, 68, 0.6); }
+    .grade-good .result-banner { color: #34d399; text-shadow: 0 0 24px rgba(16, 185, 129, 0.6); }
+    .grade-great .result-banner { color: #fbbf24; text-shadow: 0 0 30px rgba(251, 191, 36, 0.85); }
+
+    .result-sub {
+      font-size: 1rem;
+      color: var(--muted);
+      max-width: 440px;
+      line-height: 1.5;
+    }
+
+    .progress-bar-wrap {
+      width: 100%;
+      max-width: 360px;
+      height: 10px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.1);
+      overflow: hidden;
+      display: none;
+    }
+
+    .progress-bar-wrap.active {
+      display: block;
+    }
+
+    .progress-bar {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, #f43f5e, #fb923c);
+      transition: width 0.2s linear;
+    }
+
+    /* Cat gauge SVG */
+    .gauge-wrap {
+      width: 240px;
+      margin-top: 4px;
+    }
+
+    .needle {
+      transform-origin: 120px 110px;
+      transition: transform 0.65s cubic-bezier(0.22, 1.35, 0.36, 1);
+    }
+
+    /* Right column: sensors & controls */
+    .category-badges {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      margin-bottom: 14px;
+    }
+
+    .cat-badge {
+      padding: 10px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      text-align: center;
+      font-size: 0.88rem;
+      font-weight: 700;
+      opacity: 0.45;
+      transition: all 0.25s ease;
+    }
+
+    .cat-badge.active {
+      opacity: 1;
+      transform: translateY(-2px);
+    }
+
+    .cat-1.active { background: rgba(234, 179, 8, 0.2); border-color: #eab308; color: #fef08a; }
+    .cat-0.active { background: rgba(239, 68, 68, 0.2); border-color: #ef4444; color: #fecaca; }
+    .cat-2.active { background: rgba(34, 197, 94, 0.2); border-color: #22c55e; color: #bbf7d0; }
+
+    .metrics {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 10px;
+      margin-bottom: 16px;
+    }
+
+    .metric {
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px 10px;
+      text-align: center;
+    }
+
+    .metric-label {
+      font-size: 0.75rem;
+      color: var(--muted);
+      margin-bottom: 6px;
+    }
+
+    .metric-val {
+      font-size: 1.2rem;
+      font-weight: 800;
+    }
+
+    .metric-note {
+      font-size: 0.7rem;
+      color: var(--muted);
+      margin-top: 4px;
+    }
+
+    .cmd-group {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 10px;
+    }
+
+    .log-box {
+      background: #060810;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px;
+      height: 185px;
+      overflow-y: auto;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.78rem;
+      line-height: 1.5;
+    }
+
+    .log-line.rx { color: #93c5fd; }
+    .log-line.tx { color: #fcd34d; }
+    .log-line.sys { color: #94a3b8; }
+    .log-line.res { color: #6ee7b7; font-weight: 700; }
+
+    .notice {
+      font-size: 0.8rem;
+      color: var(--muted);
+      line-height: 1.45;
+      margin-top: 8px;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="fxCanvas"></canvas>
+
+  <div class="container">
+    <header>
+      <div class="title-wrap">
+        <h1>🔮 유리구슬 고양이 운세 측정기</h1>
+        <p>Arduino UNO ↔ Web Serial (115200 bps) 양방향 UART 연동 대시보드</p>
+      </div>
+      <div class="conn-controls">
+        <span class="status-pill">
+          <span class="dot" id="connDot"></span>
+          <span id="connText">연결 안 됨</span>
+        </span>
+        <button id="btnConnect" class="btn-primary">🔌 아두이노 연결</button>
+        <button id="btnDisconnect" disabled>연결 해제</button>
+        <button id="btnSound">🔊 효과음 ON</button>
+      </div>
+    </header>
+
+    <div class="main-grid">
+      <!-- Left: Fortune Reaction Stage -->
+      <section class="card stage" id="stageCard">
+        <div class="card-title" style="width: 100%;">
+          <span>실시간 상태 &amp; 운세 반응</span>
+          <span id="stateBadge">IDLE (대기)</span>
+        </div>
+
+        <div class="orb-wrap">
+          <div class="orb-ring"></div>
+          <div class="orb" id="orbIcon">🔮</div>
+        </div>
+
+        <div class="progress-bar-wrap" id="progressWrap">
+          <div class="progress-bar" id="progressBar"></div>
+        </div>
+
+        <div class="result-banner" id="resultBanner">대기 중...</div>
+        <div class="result-sub" id="resultSub">
+          스위치를 누르거나 <strong>원격 측정 시작</strong> 버튼을 눌러 5초간 기준 밝기를 측정한 뒤 10초 동안 숨결(온습도), 움직임(초음파), 밝기 변화를 측정하세요.
+        </div>
+
+        <!-- Cat Gauge SVG -->
+        <svg class="gauge-wrap" viewBox="0 0 240 125" aria-label="고양이 운세 게이지">
+          <path d="M 30 110 A 90 90 0 0 1 210 110" fill="none" stroke="rgba(255,255,255,0.12)" stroke-width="14" stroke-linecap="round" />
+          <path d="M 30 110 A 90 90 0 0 1 75 32" fill="none" stroke="#ef4444" stroke-width="14" stroke-linecap="round" opacity="0.7" />
+          <path d="M 85 27 A 90 90 0 0 1 155 27" fill="none" stroke="#10b981" stroke-width="14" stroke-linecap="round" opacity="0.7" />
+          <path d="M 165 32 A 90 90 0 0 1 210 110" fill="none" stroke="#f59e0b" stroke-width="14" stroke-linecap="round" opacity="0.7" />
+
+          <text x="20" y="72" fill="#f87171" font-size="11" font-weight="700">흉</text>
+          <text x="110" y="14" fill="#34d399" font-size="11" font-weight="700">길</text>
+          <text x="194" y="72" fill="#fbbf24" font-size="11" font-weight="700">대길</text>
+
+          <g class="needle" id="gaugeNeedle" style="transform: rotate(0deg);">
+            <line x1="120" y1="110" x2="120" y2="34" stroke="#ffffff" stroke-width="4" stroke-linecap="round" />
+            <circle cx="120" cy="110" r="8" fill="#a855f7" stroke="#ffffff" stroke-width="2" />
+          </g>
+        </svg>
+      </section>
+
+      <!-- Right: Sensor Metrics, Controls & Serial Log -->
+      <section style="display: grid; gap: 16px;">
+        <div class="card">
+          <div class="card-title">
+            <span>운세 카테고리 (가변저항 연동)</span>
+          </div>
+          <div class="category-badges">
+            <div class="cat-badge cat-0 active" id="cat0">❤️ 애정운</div>
+            <div class="cat-badge cat-1" id="cat1">💰 금전운</div>
+            <div class="cat-badge cat-2" id="cat2">🍀 건강운</div>
+          </div>
+
+          <div class="card-title" style="margin-top: 6px;">
+            <span>센서 측정값 (UNO → PC)</span>
+          </div>
+          <div class="metrics">
+            <div class="metric">
+              <div class="metric-label">평균 밝기 변화 (ADC)</div>
+              <div class="metric-val" id="valLight">–</div>
+              <div class="metric-note">512 근처 = 조화</div>
+            </div>
+            <div class="metric">
+              <div class="metric-label">입김 변화 (ΔH)</div>
+              <div class="metric-val" id="valHumi">0.0%</div>
+              <div class="metric-note">온습도 최대 상승</div>
+            </div>
+            <div class="metric">
+              <div class="metric-label">움직임 (초음파)</div>
+              <div class="metric-val" id="valTremor">-</div>
+              <div class="metric-note">클수록 감점(-)</div>
+            </div>
+          </div>
+
+          <div class="card-title">
+            <span>제어 명령 (PC → UNO)</span>
+          </div>
+          <div class="cmd-group">
+            <button id="btnStart" class="btn-primary" disabled>▶ 측정 시작 ($CMD,START*)</button>
+            <button id="btnReset" disabled>↺ 대기 초기화 ($CMD,RESET*)</button>
+          </div>
+          <div class="cmd-group">
+            <button class="btn-danger" data-force="0" id="btnForce0">흉 테스트</button>
+            <button class="btn-good" data-force="1" id="btnForce1">길 테스트</button>
+            <button class="btn-great" data-force="2" id="btnForce2">대길 테스트</button>
+          </div>
+          <p class="notice">
+            * 아두이노가 연결되어 있으면 <code>$CMD,FORCE,0~2*</code> 명령을 전송하고, 미연결 상태에서는 브라우저 미리보기로 동작합니다.
+          </p>
+        </div>
+
+        <div class="card">
+          <div class="card-title">
+            <span>UART 송수신 로그</span>
+            <button id="btnClearLog" style="padding: 4px 10px; font-size: 0.75rem;">지우기</button>
+          </div>
+          <div class="log-box" id="logBox"></div>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <script>
+    const STATE_NAMES = [
+      "IDLE (대기)",
+      "MEASURE (측정 중)",
+      "DONE (측정 완료)",
+      "COUNTDOWN (카운트다운)",
+      "RESULT (운세 확정)",
+      "BASELINE (기준 밝기 측정)"
+    ];
+
+    const CAT_NAMES = ["애정운", "금전운", "건강운"];
+    // 실물 LED 순서에 맞춰 수신한 카테고리만 화면용 번호로 변환한다.
+    const DISPLAY_CATEGORY = [2, 1, 0];
+
+    const FORTUNE_TEXT = {
+      0: {
+        cls: "grade-bad",
+        icon: "⛈️",
+        banner: "BAD...",
+        needleDeg: -68, // 왼쪽 (흉)
+        advice: [
+          "애정운: 조급한 마음은 금물! 숨을 고르고 상대의 이야기를 먼저 들어보세요.",
+          "금전운: 충동 지출 주의! 오늘은 지갑을 닫고 내일을 기약하세요.",
+          "건강운: 호흡이 다소 가쁩니다. 충분한 휴식과 수분 보충이 필요해요."
+        ]
+      },
+      1: {
+        cls: "grade-good",
+        icon: "🍀",
+        banner: "GOOD!!!",
+        needleDeg: 0, // 90 deg center (길)
+        advice: [
+          "애정운: 잔잔하고 편안한 기운! 가벼운 연락이 좋은 인연으로 이어집니다.",
+          "금전운: 안정적인 흐름입니다. 계획한 소비가 만족을 가져다줍니다.",
+          "건강운: 무난한 컨디션! 가벼운 스트레칭으로 활력을 유지하세요."
+        ]
+      },
+      2: {
+        cls: "grade-great",
+        icon: "👑",
+        banner: "EXCELLENT!!!!!",
+        needleDeg: 68, // 오른쪽 (대길)
+        advice: [
+          "애정운: 최고의 인연과 설렘이 가득! 먼저 다가가도 좋은 날입니다.",
+          "금전운: 뜻밖의 행운과 풍요의 기운! 망설이던 일에 과감히 도전하세요.",
+          "건강운: 숨결과 기운이 완벽히 조화롭습니다. 무엇이든 해낼 최상의 컨디션!"
+        ]
+      }
+    };
+
+    let port = null;
+    let reader = null;
+    let writer = null;
+    let keepReading = false;
+    let soundEnabled = true;
+    let audioCtx = null;
+
+    let currentState = 0;
+    let currentCategory = 0;
+    let currentGrade = 1;
+    let measureStartMs = 0;
+    let measureTimer = null;
+
+    const $ = (id) => document.getElementById(id);
+
+    function appendLog(type, msg) {
+      const box = $("logBox");
+      const line = document.createElement("div");
+      line.className = `log-line ${type}`;
+      const time = new Date().toLocaleTimeString("ko-KR", { hour12: false });
+      line.textContent = `[${time}] ${msg}`;
+      box.appendChild(line);
+      while (box.children.length > 120) {
+        box.removeChild(box.firstChild);
+      }
+      box.scrollTop = box.scrollHeight;
+    }
+
+    function playChime(grade) {
+      if (!soundEnabled) return;
+      try {
+        if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        const now = audioCtx.currentTime;
+        const notes =
+          grade === 0 ? [220, 196] :
+          grade === 1 ? [523.25, 659.25] :
+                        [523.25, 659.25, 783.99, 1046.5];
+
+        notes.forEach((freq, i) => {
+          const osc = audioCtx.createOscillator();
+          const gain = audioCtx.createGain();
+          osc.type = grade === 0 ? "sawtooth" : "triangle";
+          osc.frequency.setValueAtTime(freq, now + i * 0.12);
+          gain.gain.setValueAtTime(0.08, now + i * 0.12);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.12 + 0.35);
+          osc.connect(gain);
+          gain.connect(audioCtx.destination);
+          osc.start(now + i * 0.12);
+          osc.stop(now + i * 0.12 + 0.36);
+        });
+      } catch (_) {}
+    }
+
+    // Simple confetti / particle celebration for GOOD & EXCELLENT
+    const canvas = $("fxCanvas");
+    const ctx = canvas.getContext("2d");
+    let particles = [];
+    let animId = null;
+
+    function resizeCanvas() {
+      canvas.width = window.innerWidth;
+      canvas.height = window.innerHeight;
+    }
+    window.addEventListener("resize", resizeCanvas);
+    resizeCanvas();
+
+    function spawnParticles(count, colors) {
+      for (let i = 0; i < count; i++) {
+        particles.push({
+          x: Math.random() * canvas.width,
+          y: -10 - Math.random() * 120,
+          vx: (Math.random() - 0.5) * 4,
+          vy: 2 + Math.random() * 4,
+          size: 5 + Math.random() * 6,
+          color: colors[Math.floor(Math.random() * colors.length)],
+          rot: Math.random() * Math.PI * 2,
+          vRot: (Math.random() - 0.5) * 0.2,
+          life: 160 + Math.random() * 80
+        });
+      }
+      if (!animId) runParticles();
+    }
+
+    function runParticles() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      particles = particles.filter((p) => p.life > 0);
+      for (const p of particles) {
+        p.x += p.vx;
+        p.y += p.vy;
+        p.rot += p.vRot;
+        p.life--;
+        ctx.save();
+        ctx.translate(p.x, p.y);
+        ctx.rotate(p.rot);
+        ctx.fillStyle = p.color;
+        ctx.globalAlpha = Math.min(1, p.life / 40);
+        ctx.fillRect(-p.size / 2, -p.size / 2, p.size, p.size * 0.6);
+        ctx.restore();
+      }
+      if (particles.length > 0) {
+        animId = requestAnimationFrame(runParticles);
+      } else {
+        animId = null;
+      }
+    }
+
+    function updateCategoryUI(cat) {
+      currentCategory = cat;
+      for (let i = 0; i < 3; i++) {
+        $(`cat${i}`).classList.toggle("active", i === cat);
+      }
+    }
+
+    function stopMeasureProgress() {
+      if (measureTimer) {
+        clearInterval(measureTimer);
+        measureTimer = null;
+      }
+      $("progressWrap").classList.remove("active");
+    }
+
+    function applyStateUI(state, grade, cat) {
+      const prevState = currentState;
+      currentState = state;
+      currentGrade = grade;
+      updateCategoryUI(cat);
+
+      $("stateBadge").textContent = STATE_NAMES[state] || `STATE ${state}`;
+
+      const stage = $("stageCard");
+      stage.classList.remove("state-measure", "state-countdown", "shake");
+
+      if (state !== 4) {
+        document.body.classList.remove("grade-bad", "grade-good", "grade-great");
+      }
+
+      if (state === 0) {
+        stopMeasureProgress();
+        $("orbIcon").textContent = "🔮";
+        $("resultBanner").textContent = "대기 중...";
+        $("resultSub").textContent = `선택된 분야: ${CAT_NAMES[cat]} — 시작하면 기준 밝기를 5초간 측정한 뒤 10초간 운세를 측정합니다.`;
+        $("gaugeNeedle").style.transform = "rotate(0deg)";
+        $("valTremor").textContent = "-";
+        $("valLight").textContent = "–";
+      } else if (state === 1 || state === 5) {
+        const baseline = state === 5;
+        const duration = baseline ? 5000 : 10000;
+        stage.classList.add("state-measure");
+        if (prevState !== state) {
+          measureStartMs = Date.now();
+          $("progressWrap").classList.add("active");
+          $("progressBar").style.width = "0%";
+          if (measureTimer) clearInterval(measureTimer);
+          measureTimer = setInterval(() => {
+            const pct = Math.min(100, ((Date.now() - measureStartMs) / duration) * 100);
+            $("progressBar").style.width = `${pct.toFixed(1)}%`;
+          }, 100);
+        }
+        if (baseline) {
+          $("valLight").textContent = "–";
+          $("valTremor").textContent = "–";
+          $("orbIcon").textContent = "☀️";
+          $("resultBanner").textContent = "기준 밝기 측정 중...";
+          $("resultSub").textContent = "5초 동안 센서를 가리지 말고 기다려 주세요.";
+          return;
+        }
+        $("orbIcon").textContent = "🌬️";
+        $("resultBanner").textContent = "컨디션 측정 중...";
+        $("resultSub").textContent = "10초 동안 얼굴을 가까이 대고 편안하게 숨을 후~ 불어주세요!";
+      } else if (state === 2) {
+        stopMeasureProgress();
+        $("orbIcon").textContent = "📊";
+        $("resultBanner").textContent = "측정 완료!";
+        $("resultSub").textContent = "센서 데이터를 분석하고 있습니다...";
+      } else if (state === 3) {
+        stopMeasureProgress();
+        stage.classList.add("state-countdown");
+        $("orbIcon").textContent = "✨";
+        $("resultBanner").textContent = "운세 확정 중...";
+        $("resultSub").textContent = "두근두근... 고양이 게이지가 결과를 가리킵니다!";
+      } else if (state === 4 && prevState !== 4) {
+        stopMeasureProgress();
+        showResultReaction(grade, cat);
+      }
+    }
+
+    function showResultReaction(grade, cat) {
+      const info = FORTUNE_TEXT[grade] || FORTUNE_TEXT[1];
+      document.body.classList.remove("grade-bad", "grade-good", "grade-great");
+      document.body.classList.add(info.cls);
+
+      $("orbIcon").textContent = info.icon;
+      $("resultBanner").textContent = info.banner;
+      $("resultSub").textContent = info.advice[cat] || info.advice[1];
+      $("gaugeNeedle").style.transform = `rotate(${info.needleDeg}deg)`;
+
+      if (grade === 0) {
+        $("stageCard").classList.add("shake");
+      } else if (grade === 1) {
+        spawnParticles(35, ["#34d399", "#6ee7b7", "#a7f3d0"]);
+      } else if (grade === 2) {
+        spawnParticles(110, ["#fbbf24", "#f59e0b", "#fef08a", "#ffffff", "#a855f7"]);
+      }
+
+      playChime(grade);
+      appendLog("res", `운세 확정 → ${info.banner} (${CAT_NAMES[cat]})`);
+    }
+
+    function handleLine(rawLine) {
+      const line = rawLine.trim();
+      if (!line) return;
+
+      if (line.startsWith("$") && line.endsWith("*")) {
+        const body = line.slice(1, -1);
+        const parts = body.split(",");
+
+        if (parts[0] === "STAT" && parts.length >= 6) {
+          const st = parseInt(parts[1], 10);
+          const cat = DISPLAY_CATEGORY[parts[2]];
+          if (cat === undefined) return;
+          const light = parseInt(parts[3], 10);
+          const humi = parseFloat(parts[4]);
+          const grade = parseInt(parts[5], 10);
+
+          $("valLight").textContent = Number.isNaN(light) ? "-" : light;
+          $("valHumi").textContent = Number.isNaN(humi) ? "-" : `+${humi.toFixed(1)}%`;
+          applyStateUI(st, grade, cat);
+          return; // keep STAT from flooding log box every 200ms
+        }
+
+        appendLog("rx", `RX: ${line}`);
+
+        if (parts[0] === "RES" && parts.length >= 6) {
+          const cat = DISPLAY_CATEGORY[parts[1]];
+          if (cat === undefined) return;
+          const grade = parseInt(parts[2], 10);
+          const tremor = parseFloat(parts[3]);
+          const light = parseInt(parts[4], 10);
+          const humi = parseFloat(parts[5]);
+
+          $("valTremor").textContent = Number.isNaN(tremor) ? "-" : `${tremor.toFixed(1)} cm`;
+          $("valLight").textContent = Number.isNaN(light) ? "-" : light;
+          $("valHumi").textContent = Number.isNaN(humi) ? "-" : `+${humi.toFixed(1)}%`;
+          currentGrade = grade;
+          updateCategoryUI(cat);
+        } else if (parts[0] === "SHOW") {
+          if (currentState !== 4) {
+            currentState = 4;
+            $("stateBadge").textContent = STATE_NAMES[4];
+            showResultReaction(currentGrade, currentCategory);
+          }
+        }
+        return;
+      }
+
+      // Text result lines from UNO: BAD... / GOOD!!! / EXCELLENT!!!!!
+      if (line === "BAD..." || line === "GOOD!!!" || line === "EXCELLENT!!!!!") {
+        const mappedGrade = line === "BAD..." ? 0 : line === "GOOD!!!" ? 1 : 2;
+        if (currentState !== 4) {
+          currentState = 4;
+          $("stateBadge").textContent = STATE_NAMES[4];
+          showResultReaction(mappedGrade, currentCategory);
+        }
+        return;
+      }
+
+      appendLog("rx", `RX: ${line}`);
+    }
+
+    async function sendCommand(cmd) {
+      if (!writer) return false;
+      const data = new TextEncoder().encode(cmd + "\n");
+      await writer.write(data);
+      appendLog("tx", `TX: ${cmd}`);
+      return true;
+    }
+
+    async function readLoop() {
+      const decoder = new TextDecoderStream();
+      const inputDone = port.readable.pipeTo(decoder.writable);
+      const inputStream = decoder.readable;
+      reader = inputStream.getReader();
+
+      let buffer = "";
+      try {
+        while (keepReading) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          if (value) {
+            buffer += value;
+            const lines = buffer.split("\n");
+            buffer = lines.pop();
+            for (const line of lines) handleLine(line);
+          }
+        }
+      } catch (err) {
+        if (keepReading) appendLog("sys", `수신 오류: ${err.message}`);
+      } finally {
+        reader.releaseLock();
+        await inputDone.catch(() => {});
+      }
+    }
+
+    function setConnectedUI(connected) {
+      $("connDot").classList.toggle("connected", connected);
+      $("connText").textContent = connected ? "연결됨 (115200 bps)" : "연결 안 됨";
+      $("btnConnect").disabled = connected;
+      $("btnDisconnect").disabled = !connected;
+      $("btnStart").disabled = !connected;
+      $("btnReset").disabled = !connected;
+    }
+
+    $("btnConnect").addEventListener("click", async () => {
+      if (!("serial" in navigator)) {
+        alert("이 브라우저는 Web Serial API를 지원하지 않습니다. Chrome 또는 Edge 브라우저를 사용해 주세요.");
+        return;
+      }
+      try {
+        port = await navigator.serial.requestPort();
+        await port.open({ baudRate: 115200 });
+        writer = port.writable.getWriter();
+        keepReading = true;
+        setConnectedUI(true);
+        appendLog("sys", "아두이노 UNO 시리얼 포트 연결 완료 (115200 bps)");
+        readLoop();
+      } catch (err) {
+        appendLog("sys", `연결 취소/실패: ${err.message}`);
+      }
+    });
+
+    $("btnDisconnect").addEventListener("click", async () => {
+      keepReading = false;
+      try {
+        if (reader) await reader.cancel();
+        if (writer) {
+          writer.releaseLock();
+          writer = null;
+        }
+        if (port) {
+          await port.close();
+          port = null;
+        }
+      } catch (_) {}
+      setConnectedUI(false);
+      appendLog("sys", "연결 해제됨");
+    });
+
+    $("btnStart").addEventListener("click", () => sendCommand("$CMD,START*"));
+    $("btnReset").addEventListener("click", () => sendCommand("$CMD,RESET*"));
+
+    [0, 1, 2].forEach((grade) => {
+      $(`btnForce${grade}`).addEventListener("click", async () => {
+        if (writer) {
+          await sendCommand(`$CMD,FORCE,${grade}*`);
+        } else {
+          // Local preview when Arduino is not connected
+          currentState = 4;
+          $("stateBadge").textContent = "PREVIEW (가상 시뮬레이션)";
+          showResultReaction(grade, currentCategory);
+        }
+      });
+    });
+
+    $("btnSound").addEventListener("click", () => {
+      soundEnabled = !soundEnabled;
+      $("btnSound").textContent = soundEnabled ? "🔊 효과음 ON" : "🔇 효과음 OFF";
+    });
+
+    $("btnClearLog").addEventListener("click", () => {
+      $("logBox").innerHTML = "";
+    });
+
+    appendLog("sys", "준비 완료. Chrome/Edge에서 [아두이노 연결]을 눌러주세요.");
+  </script>
+</body>
+</html>
